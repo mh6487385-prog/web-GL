@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive 2D Graphics with Transformations</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background-color: #1a1a1a;
+            font-family: Arial, sans-serif;
+            color: #fff;
+        }
+        
+        h1 {
+            margin-bottom: 10px;
+            color: #00ff00;
+        }
+        
+        #info {
+            margin-bottom: 20px;
+            text-align: center;
+            font-size: 14px;
+            color: #aaa;
+            max-width: 600px;
+        }
+        
+        canvas {
+            border: 3px solid #00ff00;
+            background-color: #000;
+            display: block;
+            margin-bottom: 20px;
+            box-shadow: 0 0 20px rgba(0, 255, 0, 0.5);
+        }
+        
+        #controls {
+            text-align: center;
+            background: #222;
+            padding: 20px;
+            border-radius: 5px;
+            border: 1px solid #00ff00;
+        }
+        
+        .control-group {
+            margin: 10px 0;
+        }
+        
+        button {
+            padding: 8px 16px;
+            margin: 5px;
+            background-color: #00ff00;
+            color: #000;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 14px;
+        }
+        
+        button:hover {
+            background-color: #00cc00;
+        }
+        
+        button:active {
+            background-color: #00aa00;
+        }
+        
+        #status {
+            margin-top: 10px;
+            padding: 10px;
+            background-color: #111;
+            border: 1px solid #00ff00;
+            border-radius: 3px;
+            font-size: 12px;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+    <h1>Interactive 2D Graphics with Transformations</h1>
+    <div id="info">
+        <p><strong>Use keyboard:</strong> Press <strong>T</strong> (Translate), <strong>R</strong> (Rotate), or <strong>S</strong> (Scale) to apply transformations</p>
+        <p>The <span style="color: #ff6b6b;">red triangle</span> will be transformed | The <span style="color: #4ecdc4;">cyan rectangle</span> remains static</p>
+    </div>
+    
+    <canvas id="glCanvas" width="800" height="600"></canvas>
+    
+    <div id="controls">
+        <div class="control-group">
+            <button onclick="translateShape()">T - Translate (+100, +50)</button>
+            <button onclick="rotateShape()">R - Rotate 45°</button>
+            <button onclick="scaleShape()">S - Scale 1.5×</button>
+        </div>
+        <div class="control-group">
+            <button onclick="applyComposed()">C - Apply Composed</button>
+            <button onclick="resetTransform()">Reset</button>
+        </div>
+        <div id="status">
+            <div>Translate: (0, 0) | Rotate: 0° | Scale: 1.0×</div>
+            <div id="matrixInfo">Matrix: Identity</div>
+        </div>
+    </div>
+
+    <script>
+        // ============ MATRIX MATHEMATICS ============
+        class Matrix {
+            constructor() {
+                this.m = new Float32Array(16);
+                this.identity();
+            }
+
+            identity() {
+                const m = this.m;
+                m[0] = 1; m[1] = 0; m[2] = 0; m[3] = 0;
+                m[4] = 0; m[5] = 1; m[6] = 0; m[7] = 0;
+                m[8] = 0; m[9] = 0; m[10] = 1; m[11] = 0;
+                m[12] = 0; m[13] = 0; m[14] = 0; m[15] = 1;
+                return this;
+            }
+
+            // Translate matrix: (tx, ty)
+            static translation(tx, ty) {
+                const m = new Matrix();
+                m.m[0] = 1; m.m[1] = 0; m.m[2] = 0; m.m[3] = 0;
+                m.m[4] = 0; m.m[5] = 1; m.m[6] = 0; m.m[7] = 0;
+                m.m[8] = 0; m.m[9] = 0; m.m[10] = 1; m.m[11] = 0;
+                m.m[12] = tx; m.m[13] = ty; m.m[14] = 0; m.m[15] = 1;
+                return m;
+            }
+
+            // Rotation matrix: angle in radians about Z-axis
+            static rotationZ(angleRad) {
+                const c = Math.cos(angleRad);
+                const s = Math.sin(angleRad);
+                const m = new Matrix();
+                m.m[0] = c; m.m[1] = s; m.m[2] = 0; m.m[3] = 0;
+                m.m[4] = -s; m.m[5] = c; m.m[6] = 0; m.m[7] = 0;
+                m.m[8] = 0; m.m[9] = 0; m.m[10] = 1; m.m[11] = 0;
+                m.m[12] = 0; m.m[13] = 0; m.m[14] = 0; m.m[15] = 1;
+                return m;
+            }
+
+            // Scale matrix: (sx, sy)
+            static scale(sx, sy) {
+                const m = new Matrix();
+                m.m[0] = sx; m.m[1] = 0; m.m[2] = 0; m.m[3] = 0;
+                m.m[4] = 0; m.m[5] = sy; m.m[6] = 0; m.m[7] = 0;
+                m.m[8] = 0; m.m[9] = 0; m.m[10] = 1; m.m[11] = 0;
+                m.m[12] = 0; m.m[13] = 0; m.m[14] = 0; m.m[15] = 1;
+                return m;
+            }
+
+            // Orthographic projection matrix for 2D
+            static orthographic(left, right, bottom, top, near, far) {
+                const m = new Matrix();
+                const dx = right - left;
+                const dy = top - bottom;
+                const dz = far - near;
+
+                m.m[0] = 2 / dx; m.m[1] = 0; m.m[2] = 0; m.m[3] = 0;
+                m.m[4] = 0; m.m[5] = 2 / dy; m.m[6] = 0; m.m[7] = 0;
+                m.m[8] = 0; m.m[9] = 0; m.m[10] = -2 / dz; m.m[11] = 0;
+                m.m[12] = -(right + left) / dx;
+                m.m[13] = -(top + bottom) / dy;
+                m.m[14] = -(far + near) / dz;
+                m.m[15] = 1;
+                return m;
+            }
+
+            // Multiply two matrices: this * other
+            multiply(other) {
+                const a = this.m;
+                const b = other.m;
+                const result = new Matrix();
+                const c = result.m;
+
+                for (let i = 0; i < 4; i++) {
+                    for (let j = 0; j < 4; j++) {
+                        c[i * 4 + j] = 
+                            a[i * 4] * b[j] +
+                            a[i * 4 + 1] * b[4 + j] +
+                            a[i * 4 + 2] * b[8 + j] +
+                            a[i * 4 + 3] * b[12 + j];
+                    }
+                }
+                this.m = c;
+                return this;
+            }
+
+            copy() {
+                const m = new Matrix();
+                m.m.set(this.m);
+                return m;
+            }
+        }
+
+        // ============ WEBGL SETUP ============
+        const canvas = document.getElementById('glCanvas');
+        const gl = canvas.getContext('webgl');
+
+        if (!gl) {
+            alert('WebGL not supported!');
+        }
+
+        gl.clearColor(0.0, 0.0, 0.0, 1.0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        // ============ SHADERS ============
+        const vertexShaderSource = `
+            attribute vec2 position;
+            uniform mat4 transformMatrix;
+            uniform mat4 projectionMatrix;
+            
+            void main() {
+                gl_Position = projectionMatrix * transformMatrix * vec4(position, 0.0, 1.0);
+            }
+        `;
+
+        const fragmentShaderSource = `
+            precision mediump float;
+            uniform vec4 color;
+            
+            void main() {
+                gl_FragColor = color;
+            }
+        `;
+
+        function compileShader(source, type) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error('Shader compilation error:', gl.getShaderInfoLog(shader));
+                gl.deleteShader(shader);
+                return null;
+            }
+            return shader;
+        }
+
+        const vertexShader = compileShader(vertexShaderSource, gl.VERTEX_SHADER);
+        const fragmentShader = compileShader(fragmentShaderSource, gl.FRAGMENT_SHADER);
+
+        const program = gl.createProgram();
+        gl.attachShader(program, vertexShader);
+        gl.attachShader(program, fragmentShader);
+        gl.linkProgram(program);
+
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            console.error('Program linking error:', gl.getProgramInfoLog(program));
+        }
+
+        gl.useProgram(program);
+
+        // ============ SHAPE DATA ============
+        // Rectangle (4 vertices, 2 triangles)
+        const rectangleVertices = new Float32Array([
+            -50, -50,  // bottom-left
+            50, -50,   // bottom-right
+            50, 50,    // top-right
+            -50, 50    // top-left
+        ]);
+
+        const rectangleIndices = new Uint16Array([
+            0, 1, 2,
+            0, 2, 3
+        ]);
+
+        // Triangle (3 vertices)
+        const triangleVertices = new Float32Array([
+            0, 80,     // top
+            -80, -40,  // bottom-left
+            80, -40    // bottom-right
+        ]);
+
+        const triangleIndices = new Uint16Array([
+            0, 1, 2
+        ]);
+
+        // ============ BUFFER SETUP ============
+        function createBuffers(vertices, indices) {
+            const vao = {
+                vertexBuffer: gl.createBuffer(),
+                indexBuffer: gl.createBuffer(),
+                indexCount: indices.length
+            };
+
+            gl.bindBuffer(gl.ARRAY_BUFFER, vao.vertexBuffer);
+            gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, vao.indexBuffer);
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+
+            return vao;
+        }
+
+        const rectangleVAO = createBuffers(rectangleVertices, rectangleIndices);
+        const triangleVAO = createBuffers(triangleVertices, triangleIndices);
+
+        // ============ TRANSFORMATION STATE ============
+        let translateX = 0, translateY = 0;
+        let rotateAngle = 0;
+        let scaleValue = 1.0;
+        let transformMatrix = new Matrix();
+
+        function updateStatus() {
+            const status = document.querySelector('#status div:first-child');
+            status.textContent = `Translate: (${translateX.toFixed(0)}, ${translateY.toFixed(0)}) | Rotate: ${(rotateAngle * 180 / Math.PI).toFixed(1)}° | Scale: ${scaleValue.toFixed(2)}×`;
+            
+            const matrixInfo = document.getElementById('matrixInfo');
+            const m = transformMatrix.m;
+            matrixInfo.innerHTML = `<strong>Transform Matrix:</strong><br>
+                [${m[0].toFixed(3)}, ${m[4].toFixed(3)}, ${m[12].toFixed(1)}]<br>
+                [${m[1].toFixed(3)}, ${m[5].toFixed(3)}, ${m[13].toFixed(1)}]`;
+        }
+
+        function translateShape() {
+            translateX += 100;
+            translateY += 50;
+            updateTransformMatrix();
+        }
+
+        function rotateShape() {
+            rotateAngle += Math.PI / 4; // 45 degrees
+            updateTransformMatrix();
+        }
+
+        function scaleShape() {
+            scaleValue *= 1.5;
+            updateTransformMatrix();
+        }
+
+        function applyComposed() {
+            // Apply all three transformations
+            translateX += 100;
+            translateY += 50;
+            rotateAngle += Math.PI / 4;
+            scaleValue *= 1.5;
+            updateTransformMatrix();
+        }
+
+        function resetTransform() {
+            translateX = 0;
+            translateY = 0;
+            rotateAngle = 0;
+            scaleValue = 1.0;
+            transformMatrix.identity();
+            updateStatus();
+            render();
+        }
+
+        function updateTransformMatrix() {
+            // Create transformation matrix by composing: Translate * Rotate * Scale
+            // Order: Scale -> Rotate -> Translate (right to left in matrix multiplication)
+            
+            const scale = Matrix.scale(scaleValue, scaleValue);
+            const rotation = Matrix.rotationZ(rotateAngle);
+            const translation = Matrix.translation(translateX, translateY);
+
+            transformMatrix = translation.multiply(rotation.multiply(scale));
+            updateStatus();
+            render();
+        }
+
+        // ============ PROJECTION ============
+        const projectionMatrix = Matrix.orthographic(0, canvas.width, canvas.height, 0, -1, 1);
+
+        // ============ RENDERING ============
+        function render() {
+            gl.clear(gl.COLOR_BUFFER_BIT);
+
+            const positionLocation = gl.getAttribLocation(program, 'position');
+            const colorLocation = gl.getUniformLocation(program, 'color');
+            const transformLoc = gl.getUniformLocation(program, 'transformMatrix');
+            const projLoc = gl.getUniformLocation(program, 'projectionMatrix');
+
+            gl.uniformMatrix4fv(projLoc, false, projectionMatrix.m);
+
+            // ---- Draw Rectangle (Static, Cyan) ----
+            gl.bindBuffer(gl.ARRAY_BUFFER, rectangleVAO.vertexBuffer);
+            gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(positionLocation);
+
+            // Position rectangle at origin with identity transform
+            const identityMatrix = new Matrix();
+            identityMatrix.m[12] = canvas.width / 2;
+            identityMatrix.m[13] = canvas.height / 2;
+            gl.uniformMatrix4fv(transformLoc, false, identityMatrix.m);
+
+            gl.uniform4f(colorLocation, 0.31, 0.80, 0.78, 1.0); // Cyan
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, rectangleVAO.indexBuffer);
+            gl.drawElements(gl.TRIANGLES, rectangleVAO.indexCount, gl.UNSIGNED_SHORT, 0);
+
+            // ---- Draw Triangle (Transformed, Red) ----
+            gl.bindBuffer(gl.ARRAY_BUFFER, triangleVAO.vertexBuffer);
+            gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
+
+            // Compose: center position + transform
+            const triangleTransform = new Matrix();
+            triangleTransform.m[12] = canvas.width / 2;
+            triangleTransform.m[13] = canvas.height / 2;
+            
+            // Multiply with our transformation
+            triangleTransform.multiply(transformMatrix);
+            gl.uniformMatrix4fv(transformLoc, false, triangleTransform.m);
+
+            gl.uniform4f(colorLocation, 1.0, 0.42, 0.42, 1.0); // Red
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, triangleVAO.indexBuffer);
+            gl.drawElements(gl.TRIANGLES, triangleVAO.indexCount, gl.UNSIGNED_SHORT, 0);
+        }
+
+        // ============ KEYBOARD INTERACTION ============
+        document.addEventListener('keydown', (event) => {
+            const key = event.key.toUpperCase();
+            if (key === 'T') {
+                translateShape();
+            } else if (key === 'R') {
+                rotateShape();
+            } else if (key === 'S') {
+                scaleShape();
+            } else if (key === 'C') {
+                applyComposed();
+            } else if (key === ' ') {
+                resetTransform();
+                event.preventDefault();
+            }
+        });
+
+        // ============ INITIAL RENDER ============
+        updateStatus();
+        render();
+    </script>
+</body>
+</html>
